@@ -59,15 +59,43 @@ const typeDefs = gql`
 
 // 4. 리졸버 (로직 구현)
 const resolvers = {
-  Query: {
+Query: {
     getExchangeRate: async (_, { src, tgt }) => {
-      // 1. 같은 통화끼리는 환율 1로 고정 (테스트 스크립트 3,4번 로직)
+      // 1. [특수 로직] 같은 통화면 무조건 1 리턴 (날짜는 오늘 날짜)
       if (src === tgt) {
-        return { src, tgt, rate: 1, date: new Date().toISOString().split('T')[0] };
+        return { 
+          src, 
+          tgt, 
+          rate: 1, 
+          date: new Date().toISOString().split('T')[0] 
+        };
       }
-      // 2. DB에서 조회 (최신 날짜 기준 정렬 등은 필요 시 추가)
-      const data = await ExchangeModel.findOne({ src, tgt });
-      return data; 
+
+      // 2. [정방향 조회] (예: USD -> KRW 찾기)
+      //"가장 최신 날짜" 1개를 가져옴
+      const directData = await ExchangeModel.findOne({ src, tgt }).sort({ date: -1 });
+      
+      // 정방향 데이터가 있으면 그대로 리턴
+      if (directData) {
+        return directData;
+      }
+
+      // 3. [역방향 조회] (예: KRW -> USD 찾기)
+      // 설명: 내 건 없지만, 반대편(tgt -> src) 데이터가 있는지 찾아봄
+      const reverseData = await ExchangeModel.findOne({ src: tgt, tgt: src }).sort({ date: -1 });
+
+      // 환율은 뒤집고(1/rate), 날짜는 "그 데이터의 날짜"를 그대로 씁니다.
+      if (reverseData) {
+        return {
+          src: src,                   // 요청한 소스 (예: KRW)
+          tgt: tgt,                   // 요청한 타겟 (예: USD)
+          rate: 1 / reverseData.rate, // 환율 역수 계산 (1 나누기 환율)
+          date: reverseData.date      // [중요] "찾은 그 데이터"의 날짜를 사용 (날짜 일치시킴)
+        };
+      }
+
+      // 4. 둘 다 없으면 진짜 없는 것
+      return null; 
     }
   },
   Mutation: {
